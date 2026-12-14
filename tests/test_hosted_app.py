@@ -30,9 +30,30 @@ def fake_request(forwarded=None, host="10.0.0.1"):
     return SimpleNamespace(headers=headers, client=SimpleNamespace(host=host))
 
 
+def chat_request(pr_url=None):
+    return hosted_app.ChatRequest(
+        pr=pr_url or PR["url"],
+        messages=[hosted_app.ChatMessage(role="user", content="Which change is riskiest?")],
+        analysis={
+            "pr": {"url": PR["url"], "owner": "owner", "repo": "repo", "number": 1},
+            "stats": {"changed_functions": 1, "affected_functions": 2, "selected_tests": 1},
+            "changed": [{
+                "id": "app.py::changed", "file": "app.py", "qualname": "changed",
+                "affected_count": 1, "test_count": 1,
+                "affected": [{
+                    "id": "tests/test_app.py::test_changed", "hops": 1, "is_test": True,
+                    "path": ["tests/test_app.py::test_changed", "app.py::changed"],
+                }],
+            }],
+            "selected_tests": ["tests/test_app.py::test_changed"],
+        },
+    )
+
+
 class HostedAnalyzerTests(unittest.TestCase):
     def setUp(self):
         hosted_app._recent.clear()
+        hosted_app._chat_recent.clear()
         self.checkouts = []
 
     def fake_checkout(self, files):
@@ -69,6 +90,53 @@ class HostedAnalyzerTests(unittest.TestCase):
         for _ in range(hosted_app.RATE_LIMIT_MAX):
             hosted_app._check_rate("1.2.3.4", now)
         hosted_app._check_rate("1.2.3.4", now + hosted_app.RATE_LIMIT_WINDOW_SECONDS + 1)
+
+    def test_chat_uses_only_sanitized_pr_analysis_context(self):
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-key"}), \
+             patch.object(hosted_app.review, "_openrouter_chat",
+                          return_value={"content": "Review the changed function first."}) as chat:
+            result = hosted_app.create_chat(chat_request(), fake_request())
+
+        self.assertEqual(result, {"reply": "Review the changed function first."})
+        messages = chat.call_args.args[0]
+        self.assertEqual(chat.call_args.kwargs, {"tool_choice": "none", "max_tokens": 1600})
+        self.assertIn("Untrusted PR analysis JSON", messages[1]["content"])
+        self.assertIn("tests/test_app.py::test_changed", messages[1]["content"])
+        self.assertEqual(messages[-1], {"role": "user", "content": "Which change is riskiest?"})
+
+    def test_chat_requires_a_configured_openrouter_key(self):
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}), \
+             patch.object(hosted_app.review, "_openrouter_chat") as chat:
+            with self.assertRaises(hosted_app.HTTPException) as error:
+                hosted_app.create_chat(chat_request(), fake_request())
+        self.assertEqual(error.exception.status_code, 503)
+        chat.assert_not_called()
+
+    def test_chat_rejects_analysis_for_a_different_pr(self):
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-key"}), \
+             patch.object(hosted_app.review, "_openrouter_chat") as chat:
+            with self.assertRaises(hosted_app.HTTPException) as error:
+                hosted_app.create_chat(chat_request("https://github.com/other/repo/pull/2"),
+                                       fake_request())
+        self.assertEqual(error.exception.status_code, 400)
+        chat.assert_not_called()
+
+    def test_chat_maps_provider_errors_without_leaking_details(self):
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-key"}), \
+             patch.object(hosted_app.review, "_openrouter_chat",
+                          side_effect=RuntimeError("provider returned a private detail")):
+            with self.assertRaises(hosted_app.HTTPException) as error:
+                hosted_app.create_chat(chat_request(), fake_request())
+        self.assertEqual(error.exception.status_code, 502)
+        self.assertNotIn("private detail", error.exception.detail)
+
+    def test_chat_rate_limit_is_separate_from_analysis_limit(self):
+        for _ in range(hosted_app.CHAT_RATE_LIMIT_MAX):
+            hosted_app._check_chat_rate("1.2.3.4")
+        with self.assertRaises(hosted_app.HTTPException) as error:
+            hosted_app._check_chat_rate("1.2.3.4")
+        self.assertEqual(error.exception.status_code, 429)
+        hosted_app._check_rate("1.2.3.4")
 
     def test_analysis_uses_temporary_graph_and_never_runs_tests(self):
         db = MagicMock()

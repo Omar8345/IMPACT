@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import tempfile
@@ -10,6 +11,19 @@ import review
 
 
 class ReviewAgentTests(unittest.TestCase):
+    def test_openrouter_chat_omits_graph_tools_when_disabled(self):
+        response_body = json.dumps({"choices": [{"message": {"content": "Answer"}}]}).encode()
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-key"}), \
+             patch.object(review, "urlopen", return_value=io.BytesIO(response_body)) as urlopen:
+            result = review._openrouter_chat(
+                [{"role": "user", "content": "Explain the result"}],
+                tool_choice="none", max_tokens=300)
+
+        payload = json.loads(urlopen.call_args.args[0].data)
+        self.assertEqual(result["content"], "Answer")
+        self.assertNotIn("tools", payload)
+        self.assertNotIn("tool_choice", payload)
+
     def test_base_comparison_distinguishes_repairs_from_new_failures(self):
         selected = ["tests/test_a.py::test_fixed", "tests/test_a.py::test_regressed",
                     "tests/test_a.py::test_stable"]

@@ -303,9 +303,11 @@ def _openrouter_chat(messages, tool_choice="auto", max_tokens=1400):
     schemas = [{"type": "function", "function": {"name": item["name"],
                 "description": item["description"], "parameters": item["input_schema"]}}
                for item in tools.SCHEMAS]
-    body = json.dumps({"model": MODEL, "messages": messages, "tools": schemas,
-                       "tool_choice": tool_choice, "temperature": 0.2,
-                       "max_tokens": max_tokens}).encode()
+    payload = {"model": MODEL, "messages": messages, "temperature": 0.2,
+               "max_tokens": max_tokens}
+    if tool_choice != "none":
+        payload.update({"tools": schemas, "tool_choice": tool_choice})
+    body = json.dumps(payload).encode()
     request = Request("https://openrouter.ai/api/v1/chat/completions", data=body,
                       headers={"Authorization": f"Bearer {key}",
                                "Content-Type": "application/json",
