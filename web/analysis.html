@@ -49,7 +49,7 @@
         </div>
         <span class="result-commit" id="result-commit"></span>
       </div>
-      <p class="saved-notice" id="saved-notice" role="status" aria-live="polite" hidden></p>
+      <p class="saved-notice" id="saved-notice" hidden></p>
 
       <section class="risk-summary" id="risk-summary" aria-labelledby="risk-title">
         <div class="risk-marker" aria-hidden="true"><span></span></div>
@@ -73,24 +73,24 @@
           <ol class="changed-list" id="changed-list"></ol>
         </section>
 
-        <section class="result-section call-graph-section" aria-labelledby="graph-section-title">
-          <div class="result-section-heading">
-            <p class="eyebrow">02 / PATHS</p>
-            <h3 id="graph-section-title">Affected call graph</h3>
-          </div>
-          <p class="section-note">Caller-to-change paths found in the repository graph, up to four hops.</p>
-          <div class="call-graph-list" id="call-graph-list"></div>
-        </section>
-
         <section class="result-section" aria-labelledby="tests-title">
           <div class="result-section-heading">
-            <p class="eyebrow">03 / EVIDENCE</p>
+            <p class="eyebrow">02 / EVIDENCE</p>
             <h3 id="tests-title">Selected test targets</h3>
           </div>
           <p class="section-note">Targets whose call paths reach a changed function. IMPACT does not execute them.</p>
           <ul class="test-list" id="test-list"></ul>
-        </div>
+        </section>
       </div>
+
+      <section class="result-section call-graph-section" aria-labelledby="graph-section-title">
+        <div class="result-section-heading">
+          <p class="eyebrow">03 / PATHS</p>
+          <h3 id="graph-section-title">Affected call graph</h3>
+        </div>
+        <p class="section-note">Caller-to-change paths found in the repository graph, up to four hops.</p>
+        <div class="call-graph-list" id="call-graph-list"></div>
+      </section>
 
       <details class="raw-json">
         <summary>Inspect raw JSON response</summary>
@@ -122,5 +122,6 @@
     <p>Graph reach is evidence for review, not a bug-severity prediction.</p>
     <a href="https://github.com/Omar8345/IMPACT">Source on GitHub ↗</a>
   </footer>
+  <script src="/extras.js" defer></script>
 </body>
 </html>

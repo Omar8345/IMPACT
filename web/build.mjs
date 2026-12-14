@@ -8,7 +8,7 @@ const dist = join(web, "dist");
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist);
 for (const file of [
-  "index.html", "analysis.html", "app.js", "analysis.js", "theme.js", "fx.js",
+  "index.html", "analysis.html", "app.js", "analysis.js", "theme.js", "fx.js", "extras.js",
   "styles.css", "favicon.svg",
 ]) {
   cpSync(join(web, file), join(dist, file));

@@ -15,34 +15,16 @@
   }));
 
   const counters = [...document.querySelectorAll("[data-count]")];
-  function observeCounters() {
-    if (reduce || !("IntersectionObserver" in window)) {
-      counters.forEach(count);
-      return;
-    }
-    const io = new IntersectionObserver((es) => es.forEach((e) => {
-      if (e.isIntersecting) { count(e.target); io.unobserve(e.target); }
-    }), { threshold: 0.6 });
-    counters.forEach((c) => io.observe(c));
-  }
-
   fetch("/saved/httpie-1327.json").then((r) => (r.ok ? r.json() : null)).then((d) => {
     const s = d && d.stats;
     if (!s) return;
     const sid = (id) => { const [f = "", n = ""] = String(id).split("::"); return `${f.split("/").pop().replace(/\.py$/, "")}:${n}`; };
     const hit = (d.changed || []).flatMap((c) => c.affected || []).filter((a) => a.is_test && a.path && a.path.length > 2 && a.path.length <= 5)[0];
     const mp = $("#mock-path");
-    if (hit && mp) { mp.textContent = `TEST PATH · ${hit.path.map(sid).join(" → ")} · ${hit.hops} hops`; }
+    if (hit && mp) { mp.textContent = hit.path.map(sid).join(" → ") + `  ·  ${hit.hops} hops`; }
     [s.functions, s.call_edges, s.changed_functions, s.affected_functions, s.selected_tests]
       .forEach((v, i) => { if (Number.isFinite(v) && counters[i]) counters[i].dataset.count = v; });
-    const risk = $("#mock-risk");
-    if (risk) {
-      const reach = s.affected_functions >= 25 || s.selected_tests >= 10 ? "Broad"
-        : s.affected_functions >= 8 || s.selected_tests >= 4 ? "Moderate" : "Contained";
-      risk.textContent = `${reach.toUpperCase()} REACH`;
-      risk.dataset.level = reach.toLowerCase();
-    }
-  }).catch(() => {}).finally(observeCounters);
+  }).catch(() => {});
   const count = (el) => {
     const to = Number(el.dataset.count), t0 = performance.now();
     if (reduce) { el.textContent = to.toLocaleString("en-US"); return; }
@@ -53,6 +35,11 @@
     };
     requestAnimationFrame(tick);
   };
+  const io = new IntersectionObserver((es) => es.forEach((e) => {
+    if (e.isIntersecting) { count(e.target); io.unobserve(e.target); }
+  }), { threshold: 0.6 });
+  counters.forEach((c) => io.observe(c));
+
   const host = $("#hero-graph"), out = $("#readout");
   if (!host) return;
   const NS = "http://www.w3.org/2000/svg";

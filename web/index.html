@@ -34,28 +34,22 @@
     <section class="section page-width" id="how" aria-labelledby="how-title">
       <p class="eyebrow">How it works</p><h2 id="how-title">From a PR link to a <em>reach map</em> in seconds.</h2>
       <div class="grid3">
-        <article class="card" data-reveal><span class="num">01</span><span class="step-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v5h5M10 13h5M10 17h5"/></svg></span><h3>Read the diff</h3><p>IMPACT fetches the public PR and finds the Python functions it changes.</p></article>
-        <article class="card" data-reveal style="--i:1"><span class="num">02</span><span class="step-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/><path d="M12 7v4M12 11 6 16M12 11l6 5"/></svg></span><h3>Build the graph</h3><p>It parses the repository into functions and call edges, stored in FalkorDB.</p></article>
-        <article class="card" data-reveal style="--i:2"><span class="num">03</span><span class="step-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12h5l3-7 4 14 3-7h2"/></svg></span><h3>Trace the reach</h3><p>It walks callers up to four hops and picks the tests on those paths.</p></article>
+        <article class="card" data-reveal><span class="num">01</span><h3>Read the diff</h3><p>IMPACT fetches the public PR and finds the Python functions it changes.</p></article>
+        <article class="card" data-reveal style="--i:1"><span class="num">02</span><h3>Build the graph</h3><p>It parses the repository into functions and call edges, stored in FalkorDB.</p></article>
+        <article class="card" data-reveal style="--i:2"><span class="num">03</span><h3>Trace the reach</h3><p>It walks callers up to four hops and picks the tests on those paths.</p></article>
       </div>
     </section>
     <section class="section page-width" id="features" aria-labelledby="feat-title">
       <p class="eyebrow">What you get</p><h2 id="feat-title">Three views of <em>one change.</em></h2>
       <div class="grid3">
-        <article class="card" data-reveal><span class="num">BLAST RADIUS</span><div class="mini-visual mini-radius" aria-hidden="true"><i></i><i></i><i></i><b></b></div><h3>Affected functions</h3><p>Know how far a change reaches, with a plain reach summary and no bug-severity guesses.</p></article>
-        <article class="card" data-reveal style="--i:1"><span class="num">CALL GRAPH</span><div class="mini-visual mini-path" aria-hidden="true"><i>change</i><span></span><i>caller</i><span></span><i>test</i></div><h3>Caller paths</h3><p>See each route from a caller down to the function that changed.</p></article>
-        <article class="card" data-reveal style="--i:2"><span class="num">TEST EVIDENCE</span><div class="mini-visual mini-tests" aria-hidden="true"><span><i>✓</i> test_auth</span><span><i>✓</i> test_request</span></div><h3>Tests that reach it</h3><p>Graph-selected test targets for review. IMPACT does not run them.</p></article>
+        <article class="card" data-reveal><span class="num">BLAST RADIUS</span><h3>Affected functions</h3><p>Know how far a change reaches, with a plain reach summary and no bug-severity guesses.</p></article>
+        <article class="card" data-reveal style="--i:1"><span class="num">CALL GRAPH</span><h3>Caller paths</h3><p>See each route from a caller down to the function that changed.</p></article>
+        <article class="card" data-reveal style="--i:2"><span class="num">TEST EVIDENCE</span><h3>Tests that reach it</h3><p>Graph-selected test targets for review. IMPACT does not run them.</p></article>
       </div>
-      <div class="mock" data-reveal role="region" aria-labelledby="mock-title">
-        <div class="mock-top"><b id="mock-title">httpie/cli #1327</b><span class="mock-badges"><span class="badge warn">SAVED SAMPLE</span><span class="badge risk" id="mock-risk">LOADING REACH</span></span></div>
-        <div class="stats">
-          <div><b data-count="956">956</b><span>Functions</span></div>
-          <div><b data-count="876">876</b><span>Call edges</span></div>
-          <div><b data-count="12">12</b><span>Changed</span></div>
-          <div><b data-count="29">29</b><span>Affected</span></div>
-          <div><b data-count="18">18</b><span>Test targets</span></div>
-        </div>
-        <p class="path" id="mock-path" aria-live="polite"><b>TEST PATH</b> Loading saved path…</p>
+      <div class="mock" data-reveal aria-label="Sample result preview">
+        <div class="mock-top"><b>httpie/cli #1327</b><span class="badge warn">SAVED SAMPLE</span></div>
+        <div class="stats"><div><b data-count="956">956</b><span>Functions</span></div><div><b data-count="876">876</b><span>Call edges</span></div><div><b data-count="12">12</b><span>Changed</span></div><div><b data-count="29">29</b><span>Affected</span></div><div><b data-count="18">18</b><span>Test targets</span></div></div>
+        <p class="path" id="mock-path"><b>test</b> → caller → … → changed function · up to 4 hops</p>
       </div>
     </section>
     <section class="cta page-width" aria-labelledby="cta-title" data-reveal>

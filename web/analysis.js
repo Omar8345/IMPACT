@@ -184,7 +184,7 @@
     notice.hidden = !saved;
     if (saved) {
       const date = result.saved_at ? new Date(result.saved_at).toLocaleDateString() : "previously";
-      notice.textContent = `Captured ${date}.${reason ? ` The live request failed: ${reason}` : " This is not a live analysis."}`;
+      notice.textContent = `Saved result from ${date}. This is not a live analysis.${reason ? ` Live request: ${reason}` : ""}`;
     }
 
     appendStats(stats, changed, tests);
