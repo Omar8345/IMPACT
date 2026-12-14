@@ -1,24 +1,33 @@
 """FalkorDB layer: load the call graph and run the queries the agent's tools use."""
 import os
+import re
+import secrets
+import time
 
 from falkordb import FalkorDB
 
 GRAPH = os.getenv("FALKORDB_GRAPH", "pr_impact")
 
 
-def connect(graph_name=None):
+def _flag(name, default="false"):
+    return os.getenv(name, default).lower() in ("1", "true", "yes")
+
+
+def client():
+    """A FalkorDB client from FALKORDB_* environment variables, after a ping."""
     host = os.getenv("FALKORDB_HOST", "localhost")
     port = int(os.getenv("FALKORDB_PORT", "6379"))
-    db = FalkorDB(
-        host=host,
-        port=port,
-        username=os.getenv("FALKORDB_USERNAME") or None,
-        password=os.getenv("FALKORDB_PASSWORD") or None,
-        ssl=os.getenv("FALKORDB_SSL", "false").lower() in ("1", "true", "yes"),
-        socket_connect_timeout=8,
-        socket_timeout=30,
-    )
     try:
+        # Recent falkordb clients already talk to the server in the constructor.
+        db = FalkorDB(
+            host=host,
+            port=port,
+            username=os.getenv("FALKORDB_USERNAME") or None,
+            password=os.getenv("FALKORDB_PASSWORD") or None,
+            ssl=_flag("FALKORDB_SSL"),
+            socket_connect_timeout=8,
+            socket_timeout=30,
+        )
         db.connection.ping()
     except Exception as exc:
         raise ConnectionError(
@@ -26,7 +35,48 @@ def connect(graph_name=None):
             "FALKORDB_PORT, FALKORDB_USERNAME, FALKORDB_PASSWORD, and "
             "FALKORDB_SSL in this terminal."
         ) from exc
-    return db.select_graph(graph_name or GRAPH)
+    return db
+
+
+def connect(graph_name=None):
+    return client().select_graph(graph_name or GRAPH)
+
+
+# Graph naming used by the hosted service. Only JOB graphs are ever cleaned up.
+HEALTH_GRAPH = "impact_health"
+SAMPLE_PREFIX = "impact_sample_"
+JOB_GRAPH = re.compile(r"^impact_job_(\d{10})_[0-9a-f]{8}$")
+
+
+def job_graph_name(now=None):
+    return f"impact_job_{int(now if now is not None else time.time())}_{secrets.token_hex(4)}"
+
+
+def ping(db=None):
+    """Run RETURN 1 against FalkorDB. Raises if the database cannot answer."""
+    db = db or client()
+    return db.select_graph(HEALTH_GRAPH).query("RETURN 1").result_set[0][0] == 1
+
+
+def cleanup_job_graphs(max_age_hours, db=None, now=None):
+    """Delete per-analysis graphs older than max_age_hours. Returns deleted names.
+
+    Graphs that do not match the job naming pattern (samples, health, anything
+    created by other tools) are never touched.
+    """
+    db = db or client()
+    now = now if now is not None else time.time()
+    deleted = []
+    for name in db.list_graphs():
+        name = name.decode() if isinstance(name, bytes) else name
+        match = JOB_GRAPH.fullmatch(name)
+        if match and now - int(match.group(1)) > max_age_hours * 3600:
+            try:
+                db.select_graph(name).delete()
+                deleted.append(name)
+            except Exception:
+                pass
+    return deleted
 
 
 def _chunks(items, n=500):

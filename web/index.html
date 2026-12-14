@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07080c">
+  <meta name="description" content="Paste a Python pull request and see the functions, callers and tests it can reach before you merge.">
+  <title>IMPACT · See the blast radius of a pull request</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css">
+  <script src="/theme.js" defer></script><script src="/app.js" defer></script><script src="/fx.js" defer></script>
+</head>
+<body>
+  <div id="progress" aria-hidden="true"></div>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="IMPACT home"><img src="/favicon.svg" alt="" width="32" height="32"><span>IMPACT<span class="brand-period">.</span></span></a>
+    <div class="header-actions"><nav aria-label="Sections"><a href="#how">How it works</a><a href="#features">Features</a><a href="https://github.com/Omar8345/IMPACT">GitHub ↗</a></nav>
+      <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Dark theme" aria-pressed="true"><span aria-hidden="true">◐</span></button></div>
+  </header>
+  <main id="main">
+    <section class="hero page-width" aria-labelledby="hero-title">
+      <div data-reveal>
+        <span class="pill" id="service-state" data-state="down">Checking analyzer…</span>
+        <h1 id="hero-title">See what a PR touches <em>before you merge.</em></h1>
+        <p class="lede">IMPACT maps the functions a pull request changes, every caller that reaches them, and the tests that cover the path.</p>
+        <form id="demo-form" action="/analysis.html" method="get" target="_blank" rel="noopener" novalidate>
+          <label class="visually-hidden" for="pr-url">Public GitHub pull request URL</label>
+          <div class="input-row"><input id="pr-url" name="pr" type="url" inputmode="url" spellcheck="false" autocomplete="url" placeholder="Paste a GitHub PR link" required aria-describedby="demo-status"><button class="button button-primary" type="submit">Analyze <span aria-hidden="true">↗</span></button></div>
+          <p class="form-status" id="demo-status" role="status" aria-live="polite"></p>
+        </form>
+        <div class="chips"><span>Try a sample:</span><span id="sample-list" class="chips">Loading…</span></div>
+      </div>
+      <div class="graph-card" data-reveal style="--i:2"><div id="hero-graph"></div><p class="readout" id="readout"></p></div>
+    </section>
+    <section class="section page-width" id="how" aria-labelledby="how-title">
+      <p class="eyebrow">How it works</p><h2 id="how-title">From a PR link to a <em>reach map</em> in seconds.</h2>
+      <div class="grid3">
+        <article class="card" data-reveal><span class="num">01</span><span class="step-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v5h5M10 13h5M10 17h5"/></svg></span><h3>Read the diff</h3><p>IMPACT fetches the public PR and finds the Python functions it changes.</p></article>
+        <article class="card" data-reveal style="--i:1"><span class="num">02</span><span class="step-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/><path d="M12 7v4M12 11 6 16M12 11l6 5"/></svg></span><h3>Build the graph</h3><p>It parses the repository into functions and call edges, stored in FalkorDB.</p></article>
+        <article class="card" data-reveal style="--i:2"><span class="num">03</span><span class="step-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12h5l3-7 4 14 3-7h2"/></svg></span><h3>Trace the reach</h3><p>It walks callers up to four hops and picks the tests on those paths.</p></article>
+      </div>
+    </section>
+    <section class="section page-width" id="features" aria-labelledby="feat-title">
+      <p class="eyebrow">What you get</p><h2 id="feat-title">Three views of <em>one change.</em></h2>
+      <div class="grid3">
+        <article class="card" data-reveal><span class="num">BLAST RADIUS</span><div class="mini-visual mini-radius" aria-hidden="true"><i></i><i></i><i></i><b></b></div><h3>Affected functions</h3><p>Know how far a change reaches, with a plain reach summary and no bug-severity guesses.</p></article>
+        <article class="card" data-reveal style="--i:1"><span class="num">CALL GRAPH</span><div class="mini-visual mini-path" aria-hidden="true"><i>change</i><span></span><i>caller</i><span></span><i>test</i></div><h3>Caller paths</h3><p>See each route from a caller down to the function that changed.</p></article>
+        <article class="card" data-reveal style="--i:2"><span class="num">TEST EVIDENCE</span><div class="mini-visual mini-tests" aria-hidden="true"><span><i>✓</i> test_auth</span><span><i>✓</i> test_request</span></div><h3>Tests that reach it</h3><p>Graph-selected test targets for review. IMPACT does not run them.</p></article>
+      </div>
+      <div class="mock" data-reveal role="region" aria-labelledby="mock-title">
+        <div class="mock-top"><b id="mock-title">httpie/cli #1327</b><span class="mock-badges"><span class="badge warn">SAVED SAMPLE</span><span class="badge risk" id="mock-risk">LOADING REACH</span></span></div>
+        <div class="stats">
+          <div><b data-count="956">956</b><span>Functions</span></div>
+          <div><b data-count="876">876</b><span>Call edges</span></div>
+          <div><b data-count="12">12</b><span>Changed</span></div>
+          <div><b data-count="29">29</b><span>Affected</span></div>
+          <div><b data-count="18">18</b><span>Test targets</span></div>
+        </div>
+        <p class="path" id="mock-path" aria-live="polite"><b>TEST PATH</b> Loading saved path…</p>
+      </div>
+    </section>
+    <section class="cta page-width" aria-labelledby="cta-title" data-reveal>
+      <h2 id="cta-title">Try it on <em>your next PR.</em></h2>
+      <div class="row"><a class="button button-primary" href="#main">Try the demo ↑</a><a class="button" href="https://github.com/Omar8345/IMPACT">View on GitHub ↗</a></div>
+    </section>
+  </main>
+  <footer class="site-footer page-width"><a class="brand footer-brand" href="/"><img src="/favicon.svg" alt="" width="26" height="26"><span>IMPACT<span class="brand-period">.</span></span></a><span>Graph reach is evidence for review, not a bug-severity prediction.</span><a href="https://github.com/Omar8345/IMPACT">Open source ↗</a></footer>
+</body>
+</html>

@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07080c">
+  <meta name="description" content="Inspect changed functions, caller paths, and graph-selected tests for a public Python pull request.">
+  <title>PR analysis · IMPACT</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/theme.js" defer></script>
+  <script src="/analysis.js" defer></script>
+</head>
+<body class="analysis-page">
+  <a class="skip-link" href="#main">Skip to analysis</a>
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="IMPACT home">
+      <img src="/favicon.svg" alt="" width="34" height="34">
+      <span>IMPACT<span class="brand-period">.</span></span>
+    </a>
+    <div class="header-actions">
+      <a class="back-link" href="/">← Back to IMPACT</a>
+      <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Dark theme" aria-pressed="true">
+        <span aria-hidden="true">◐</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="main" class="analysis-main page-width">
+    <section class="analysis-heading" aria-labelledby="analysis-title">
+      <p class="eyebrow">PULL REQUEST IMPACT</p>
+      <h1 id="analysis-title">Following the change.</h1>
+      <p class="analysis-intro">Changed functions, their callers, and the tests the graph can reach.</p>
+    </section>
+
+    <section id="analysis-status" class="analysis-status" role="status" aria-live="polite" aria-atomic="true">
+      <span class="status-spinner" aria-hidden="true"></span>
+      <div>
+        <p class="status-title" id="status-title">Starting analysis…</p>
+        <p class="status-detail" id="status-detail">Connecting to the analyzer.</p>
+      </div>
+    </section>
+
+    <section id="analysis-results" class="analysis-results" aria-labelledby="result-title" hidden>
+      <div class="result-header">
+        <div>
+          <p class="eyebrow" id="result-source">LIVE ANALYSIS</p>
+          <h2 id="result-title">Pull request result</h2>
+        </div>
+        <span class="result-commit" id="result-commit"></span>
+      </div>
+      <p class="saved-notice" id="saved-notice" role="status" aria-live="polite" hidden></p>
+
+      <section class="risk-summary" id="risk-summary" aria-labelledby="risk-title">
+        <div class="risk-marker" aria-hidden="true"><span></span></div>
+        <div>
+          <p class="risk-kicker">GRAPH REACH SNAPSHOT</p>
+          <h3 id="risk-title">Blast radius</h3>
+          <p id="risk-copy"></p>
+        </div>
+        <span class="risk-level" id="risk-level"></span>
+      </section>
+
+      <dl class="analysis-stats" id="analysis-stats"></dl>
+
+      <div class="analysis-grid">
+        <section class="result-section" aria-labelledby="changed-title">
+          <div class="result-section-heading">
+            <p class="eyebrow">01 / DIFF</p>
+            <h3 id="changed-title">Changed functions</h3>
+          </div>
+          <p class="section-note">The Python functions found in this pull request’s diff.</p>
+          <ol class="changed-list" id="changed-list"></ol>
+        </section>
+
+        <section class="result-section call-graph-section" aria-labelledby="graph-section-title">
+          <div class="result-section-heading">
+            <p class="eyebrow">02 / PATHS</p>
+            <h3 id="graph-section-title">Affected call graph</h3>
+          </div>
+          <p class="section-note">Caller-to-change paths found in the repository graph, up to four hops.</p>
+          <div class="call-graph-list" id="call-graph-list"></div>
+        </section>
+
+        <section class="result-section" aria-labelledby="tests-title">
+          <div class="result-section-heading">
+            <p class="eyebrow">03 / EVIDENCE</p>
+            <h3 id="tests-title">Selected test targets</h3>
+          </div>
+          <p class="section-note">Targets whose call paths reach a changed function. IMPACT does not execute them.</p>
+          <ul class="test-list" id="test-list"></ul>
+        </div>
+      </div>
+
+      <details class="raw-json">
+        <summary>Inspect raw JSON response</summary>
+        <pre id="raw-json-content" tabindex="0"></pre>
+      </details>
+    </section>
+
+    <section class="another-pr" aria-labelledby="another-title">
+      <div>
+        <p class="eyebrow">KEEP EXPLORING</p>
+        <h2 id="another-title">Analyze another PR</h2>
+      </div>
+      <form id="another-form" action="/analysis.html" method="get" novalidate>
+        <label class="visually-hidden" for="another-url">Public GitHub pull request URL</label>
+        <div class="another-input-row">
+          <input id="another-url" name="pr" type="url" inputmode="url" autocomplete="url" spellcheck="false"
+                 placeholder="Paste a GitHub PR link" aria-describedby="another-status" required>
+          <button class="button button-primary" type="submit">Analyze <span aria-hidden="true">↗</span></button>
+        </div>
+        <p class="form-status" id="another-status" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+  </main>
+
+  <footer class="site-footer page-width">
+    <a class="brand footer-brand" href="/" aria-label="IMPACT home">
+      <img src="/favicon.svg" alt="" width="28" height="28"><span>IMPACT<span class="brand-period">.</span></span>
+    </a>
+    <p>Graph reach is evidence for review, not a bug-severity prediction.</p>
+    <a href="https://github.com/Omar8345/IMPACT">Source on GitHub ↗</a>
+  </footer>
+</body>
+</html>

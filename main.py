@@ -46,7 +46,7 @@ def produce_review(repo, diff, a, base_repo=None, base_sha=None, head_sha=None, 
         return
     print(f"Changed functions: {', '.join(f.id for f in changed)}\n")
 
-    impacts = review.compute_impacts(changed, a.hops)
+    impacts = review.compute_impacts(changed, a.hops, graph_obj)
     direct_tests = [f.id for f in changed if f.is_test]
     decision = None
     if a.llm:

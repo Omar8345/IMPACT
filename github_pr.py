@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -47,18 +48,33 @@ def get_pr(url):
     base = payload.get("base", {})
     head = payload.get("head", {})
     base_sha, head_sha, base_ref = base.get("sha", ""), head.get("sha", ""), base.get("ref", "")
+    base_repo = base.get("repo") or {}
     if not SHA.fullmatch(base_sha) or not SHA.fullmatch(head_sha) or not REF.fullmatch(base_ref):
         raise RuntimeError("GitHub returned incomplete PR commit information.")
     return {"owner": owner, "repo": repo, "number": number,
             "url": f"https://github.com/{owner}/{repo}/pull/{number}",
-            "base_sha": base_sha, "head_sha": head_sha, "base_ref": base_ref}
+            "base_sha": base_sha, "head_sha": head_sha, "base_ref": base_ref,
+            # GitHub reports repository size in KB; None when it is missing.
+            "repo_size_kb": base_repo.get("size") if isinstance(base_repo.get("size"), int) else None,
+            "private": bool(base_repo.get("private"))}
 
 
-def _git(args, cwd=None, timeout=180):
+# Never prompt for credentials, skip the system git config, and never fetch LFS blobs.
+_GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_LFS_SKIP_SMUDGE": "1"}
+
+
+def _git(args, cwd=None, timeout=180, deadline=None):
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 1:
+            raise TimeoutError("Analysis time limit reached during checkout.")
+        timeout = min(timeout, remaining)
     try:
         result = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True,
-                                timeout=timeout, check=False)
+                                timeout=timeout, check=False, env={**os.environ, **_GIT_ENV})
     except subprocess.TimeoutExpired as exc:
+        if deadline is not None:
+            raise TimeoutError("Analysis time limit reached during checkout.") from exc
         raise RuntimeError("GitHub checkout timed out.") from exc
     if result.returncode:
         detail = (result.stderr or result.stdout).strip().splitlines()
@@ -67,27 +83,33 @@ def _git(args, cwd=None, timeout=180):
 
 
 @contextmanager
-def checkout_pr(pr):
-    """Yield (head checkout, merge-base-to-head diff), then remove the checkout."""
+def checkout_pr(pr, deadline=None):
+    """Yield (head checkout, merge-base-to-head diff), then remove the checkout.
+
+    `deadline` is a time.monotonic() value; every git call is capped to it.
+    """
+    def git(args, cwd=None, timeout=180):
+        return _git(args, cwd=cwd, timeout=timeout, deadline=deadline)
+
     with tempfile.TemporaryDirectory(prefix="impact-pr-") as temporary:
         repo = Path(temporary) / "repo"
         remote = f"https://github.com/{pr['owner']}/{pr['repo']}.git"
-        _git(["-c", "protocol.file.allow=never", "clone", "--filter=blob:none",
+        git(["-c", "protocol.file.allow=never", "clone", "--filter=blob:none",
               "--no-checkout", "--single-branch", "--branch", pr["base_ref"],
               remote, str(repo)], timeout=300)
-        _git(["fetch", "--no-tags", "origin", f"pull/{pr['number']}/head"], cwd=repo)
-        fetched_head = _git(["rev-parse", "FETCH_HEAD"], cwd=repo)
+        git(["fetch", "--no-tags", "origin", f"pull/{pr['number']}/head"], cwd=repo)
+        fetched_head = git(["rev-parse", "FETCH_HEAD"], cwd=repo)
         if fetched_head != pr["head_sha"]:
             raise RuntimeError("The PR changed during checkout. Run the command again.")
         try:
-            base_type = _git(["cat-file", "-t", pr["base_sha"]], cwd=repo)
+            base_type = git(["cat-file", "-t", pr["base_sha"]], cwd=repo)
         except RuntimeError:
             base_type = None
         if base_type != "commit":
-            _git(["fetch", "--no-tags", "origin", pr["base_sha"]], cwd=repo)
-        merge_base = _git(["merge-base", pr["base_sha"], pr["head_sha"]], cwd=repo)
-        _git(["-c", "core.hooksPath=/dev/null", "checkout", "--detach", pr["head_sha"]], cwd=repo)
-        diff = _git(["diff", "--no-ext-diff", "--unified=3", merge_base, pr["head_sha"]], cwd=repo)
+            git(["fetch", "--no-tags", "origin", pr["base_sha"]], cwd=repo)
+        merge_base = git(["merge-base", pr["base_sha"], pr["head_sha"]], cwd=repo)
+        git(["-c", "core.hooksPath=/dev/null", "checkout", "--detach", pr["head_sha"]], cwd=repo)
+        diff = git(["diff", "--no-ext-diff", "--unified=3", merge_base, pr["head_sha"]], cwd=repo)
         yield repo, diff
 
 

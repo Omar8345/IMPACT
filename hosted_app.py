@@ -1,191 +1,318 @@
-"""Hosted, non-executing public PR analyzer for IMPACT."""
-import json
+"""Hosted, parse-only public PR analyzer for IMPACT (JSON API).
+
+POST /api/analyze takes a public GitHub PR URL and answers synchronously with
+the changed functions, every caller path found in FalkorDB, and the tests those
+paths reach. Repository code and tests are never executed: files are read and
+parsed with Python's `ast` module only.
+"""
 import os
 import shutil
 import threading
 import time
-import uuid
-from concurrent.futures import ThreadPoolExecutor
+from collections import defaultdict, deque
 from pathlib import Path
-from types import SimpleNamespace
+import sysconfig
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse
-from pydantic import BaseModel
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 import github_pr
 import graph
-import main
+import review
 import tools
-from repo_parser import parse_repo
+from repo_parser import changed_functions, parse_diff, parse_repo
 
-MAX_REPOSITORY_BYTES = int(os.getenv("IMPACT_MAX_REPOSITORY_BYTES", str(250 * 1024 * 1024)))
-MAX_PYTHON_FILES = int(os.getenv("IMPACT_MAX_PYTHON_FILES", "1200"))
-MAX_FILE_BYTES = int(os.getenv("IMPACT_MAX_FILE_BYTES", str(2 * 1024 * 1024)))
-RESULT_TTL_SECONDS = int(os.getenv("IMPACT_RESULT_TTL_SECONDS", "3600"))
-MAX_ACTIVE_JOBS = int(os.getenv("IMPACT_MAX_ACTIVE_JOBS", "2"))
-RATE_LIMIT_SECONDS = int(os.getenv("IMPACT_RATE_LIMIT_SECONDS", "30"))
-RESULT_ROOT = Path(os.getenv("IMPACT_RESULT_ROOT", "/tmp/impact-hosted-results"))
+_BUNDLED_GIT = next((path for path in (
+    Path(__file__).resolve().parent / "vendor" / "git" / "bin" / "git",
+    Path(sysconfig.get_path("scripts")) / "git",
+) if path.is_file() and os.access(path, os.X_OK)), None)
+if _BUNDLED_GIT is not None and shutil.which("git") is None:
+    os.environ["PATH"] = f"{_BUNDLED_GIT.parent}{os.pathsep}{os.environ.get('PATH', '')}"
 
-app = FastAPI(title="IMPACT public PR analyzer")
-_executor = ThreadPoolExecutor(max_workers=MAX_ACTIVE_JOBS)
-_jobs = {}
-_jobs_lock = threading.Lock()
-_last_submissions = {}
+ANALYSIS_TIMEOUT_SECONDS = float(os.getenv("IMPACT_ANALYSIS_TIMEOUT_SECONDS", "90"))
+MAX_REPO_SIZE_KB = int(os.getenv("IMPACT_MAX_REPO_SIZE_KB", str(100 * 1024)))
+MAX_REPOSITORY_BYTES = int(os.getenv("IMPACT_MAX_REPOSITORY_BYTES", str(100 * 1024 * 1024)))
+MAX_PYTHON_FILES = int(os.getenv("IMPACT_MAX_PYTHON_FILES", "1500"))
+MAX_FILE_BYTES = int(os.getenv("IMPACT_MAX_FILE_BYTES", str(2 * 1024 * 1024)))  # per .py file
+MAX_PATHS_PER_FUNCTION = int(os.getenv("IMPACT_MAX_PATHS_PER_FUNCTION", "200"))
+MAX_CHANGED_FUNCTIONS = int(os.getenv("IMPACT_MAX_CHANGED_FUNCTIONS", "50"))
+HOPS = 4
+RATE_LIMIT_MAX = int(os.getenv("IMPACT_RATE_LIMIT_MAX", "5"))
+RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("IMPACT_RATE_LIMIT_WINDOW_SECONDS", "600"))
+# The hosting proxy appends the connecting client's address to X-Forwarded-For.
+TRUSTED_PROXY_HOPS = int(os.getenv("IMPACT_TRUSTED_PROXY_HOPS", "1"))
+CLEANUP_AFTER_HOURS = float(os.getenv("IMPACT_CLEANUP_AFTER_HOURS", "6"))
+ALLOWED_ORIGINS = [origin.strip() for origin in os.getenv(
+    "IMPACT_ALLOWED_ORIGINS",
+    "http://localhost:3000,http://localhost:8000,http://127.0.0.1:8000").split(",")
+    if origin.strip()]
+
+# Pinned sample PRs. Their graphs are kept in FalkorDB (see scripts/samples.py)
+# so the demo skips the graph load; if a sample graph is missing the request
+# still works through a temporary per-analysis graph.
+SAMPLES = {
+    "httpie-1327": {
+        "label": "HTTPie PR #1327 (session cookies)",
+        "url": "https://github.com/httpie/cli/pull/1327",
+        "head_sha": "17ec3be6512919fafae4300083e03580d4a00ff2",
+        "graph": graph.SAMPLE_PREFIX + "httpie_cli_1327",
+    },
+    "requests-6644": {
+        "label": "Requests PR #6644 (adapter URL paths)",
+        "url": "https://github.com/psf/requests/pull/6644",
+        "head_sha": "60389df6d69ce833164696dcf36cbb43336d3426",
+        "graph": graph.SAMPLE_PREFIX + "psf_requests_6644",
+    },
+}
+
+app = FastAPI(title="IMPACT public PR analyzer", docs_url=None, redoc_url=None)
+app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS,
+                   allow_methods=["GET", "POST"], allow_headers=["content-type"],
+                   max_age=3600)
+
+_busy = threading.Lock()
+_rate_lock = threading.Lock()
+_recent = defaultdict(deque)
 
 
 class AnalyzeRequest(BaseModel):
-    url: str
+    url: str = Field(max_length=200)
 
 
-def _expire_results():
-    now = time.time()
-    with _jobs_lock:
-        expired = [job_id for job_id, job in _jobs.items()
-                   if job.get("finished_at", now) + RESULT_TTL_SECONDS < now]
-        for job_id in expired:
-            job = _jobs.pop(job_id)
-            shutil.rmtree(job.get("result_dir", ""), ignore_errors=True)
+class AnalysisError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
 
 
-def _set_job(job_id, **values):
-    with _jobs_lock:
-        _jobs[job_id].update(values)
+def client_ip(request):
+    forwarded = request.headers.get("x-forwarded-for", "")
+    parts = [part.strip() for part in forwarded.split(",") if part.strip()]
+    if parts and TRUSTED_PROXY_HOPS > 0:
+        return parts[-min(TRUSTED_PROXY_HOPS, len(parts))]
+    return request.client.host if request.client else "unknown"
 
 
-def _repository_limits(repo):
+def _check_rate(ip, now=None):
+    now = now if now is not None else time.time()
+    with _rate_lock:
+        window = _recent[ip]
+        while window and now - window[0] > RATE_LIMIT_WINDOW_SECONDS:
+            window.popleft()
+        if len(window) >= RATE_LIMIT_MAX:
+            retry = int(RATE_LIMIT_WINDOW_SECONDS - (now - window[0])) + 1
+            raise HTTPException(status_code=429, headers={"Retry-After": str(retry)},
+                                detail=f"Too many analyses from this address. Try again in {retry}s.")
+        window.append(now)
+        if len(_recent) > 10000:  # keep memory bounded
+            for key in [k for k, v in _recent.items() if not v]:
+                del _recent[key]
+
+
+def _check_deadline(deadline, stage):
+    if time.monotonic() > deadline:
+        raise AnalysisError(504, f"Analysis time limit ({int(ANALYSIS_TIMEOUT_SECONDS)}s) "
+                                 f"reached while {stage}.")
+
+
+def repository_limits(repo):
+    """Reject oversized checkouts. Symlinks are skipped, never followed."""
     total_bytes = 0
     python_files = 0
     for path in repo.rglob("*"):
-        if not path.is_file() or ".git" in path.parts:
+        if ".git" in path.parts or path.is_symlink() or not path.is_file():
             continue
         size = path.stat().st_size
         total_bytes += size
-        if size > MAX_FILE_BYTES:
-            raise ValueError("This repository contains a file larger than the hosted limit.")
-        if path.suffix == ".py":
+        if path.suffix == ".py":  # only Python files are read and parsed
             python_files += 1
+            if size > MAX_FILE_BYTES:
+                raise AnalysisError(413, "This repository has a Python file larger than the hosted limit.")
         if total_bytes > MAX_REPOSITORY_BYTES:
-            raise ValueError("This repository is larger than the hosted analysis limit.")
+            raise AnalysisError(413, "This repository is larger than the hosted analysis limit.")
     if python_files > MAX_PYTHON_FILES:
-        raise ValueError("This repository contains too many Python files for hosted analysis.")
+        raise AnalysisError(413, "This repository has too many Python files for hosted analysis.")
 
 
-def _analyze(job_id, url):
-    result_dir = RESULT_ROOT / job_id
-    result_dir.mkdir(parents=True, exist_ok=True)
-    graph_name = f"impact_hosted_{job_id}"
-    graph_obj = None
+def _sample_for(pr):
+    for key, sample in SAMPLES.items():
+        if sample["url"] == pr["url"] and sample["head_sha"] == pr["head_sha"]:
+            return key, sample
+    return None, None
+
+
+def _sample_graph(db, sample, expected_functions):
+    """Return the stored sample graph if it holds the expected graph, else None."""
     try:
-        _set_job(job_id, state="analyzing", message="Loading public PR metadata")
+        if sample["graph"] not in {n.decode() if isinstance(n, bytes) else n
+                                   for n in db.list_graphs()}:
+            return None
+        g = db.select_graph(sample["graph"])
+        count = g.query("MATCH (f:Function) RETURN count(f)").result_set[0][0]
+        return g if count == expected_functions else None
+    except Exception:
+        return None
+
+
+def result_json(pr, funcs, edges, changed, impacts, timings, graph_source):
+    direct_tests = {tools.pytest_id(f.id) for f in changed if f.is_test}
+    selected = sorted(set(review.selected_test_ids(impacts)) | direct_tests)
+    affected_ids = {a["id"] for items in impacts.values() for a in items}
+    items = []
+    for f in changed:
+        affected = impacts.get(f.id, [])
+        items.append({
+            "id": f.id, "file": f.file, "qualname": f.qualname,
+            "start": f.start, "end": f.end, "is_test": f.is_test,
+            "affected_count": len(affected),
+            "test_count": sum(a["is_test"] for a in affected),
+            "affected": affected[:MAX_PATHS_PER_FUNCTION],
+            "truncated": len(affected) > MAX_PATHS_PER_FUNCTION,
+        })
+    return {
+        "source": "live",
+        "pr": {key: pr[key] for key in ("url", "owner", "repo", "number", "base_sha", "head_sha")},
+        "stats": {"functions": len(funcs), "call_edges": len(edges),
+                  "changed_functions": len(changed), "affected_functions": len(affected_ids),
+                  "selected_tests": len(selected), "max_hops": HOPS,
+                  "graph_source": graph_source, "timings": timings},
+        "changed": items,
+        "selected_tests": selected,
+        "graph": review.graph_data(changed, impacts),
+        "report_markdown": review.deterministic_report(changed, impacts),
+        "tests_executed": False,
+    }
+
+
+def analyze(url):
+    """Run one parse-only analysis and return the JSON-ready result."""
+    started = time.monotonic()
+    deadline = started + ANALYSIS_TIMEOUT_SECONDS
+    timings = {}
+    mark = started
+
+    def lap(name):
+        nonlocal mark
+        now = time.monotonic()
+        timings[name] = round(now - mark, 2)
+        mark = now
+
+    try:
         pr = github_pr.get_pr(url)
-        _set_job(job_id, message=f"Checking out commit {pr['head_sha'][:12]}")
-        with github_pr.checkout_pr(pr) as (repo, diff):
-            _repository_limits(repo)
-            _set_job(job_id, message="Parsing Python functions and call edges")
+    except RuntimeError as exc:
+        raise AnalysisError(404 if "HTTP 404" in str(exc) else 502, str(exc)) from exc
+    if pr["private"]:
+        raise AnalysisError(400, "Only public repositories can be analyzed.")
+    if pr["repo_size_kb"] is not None and pr["repo_size_kb"] > MAX_REPO_SIZE_KB:
+        raise AnalysisError(413, f"This repository is {pr['repo_size_kb'] // 1024} MB; "
+                                 f"the hosted limit is {MAX_REPO_SIZE_KB // 1024} MB.")
+    lap("github_api")
+
+    # The clone lives in a temporary directory that is deleted when this block
+    # exits, before any graph work starts.
+    try:
+        with github_pr.checkout_pr(pr, deadline=deadline) as (repo, diff):
+            lap("checkout")
+            repository_limits(repo)
             funcs, edges = parse_repo(repo)
-            if not funcs:
-                raise ValueError("This PR does not contain a supported Python call graph.")
-            _set_job(job_id, message="Loading an isolated impact graph")
-            graph_obj = graph.connect(graph_name)
-            graph.load(graph_obj, funcs, edges)
-            tools.set_graph(graph_obj)
-            args = SimpleNamespace(
-                hops=4, llm=os.getenv("IMPACT_HOSTED_LLM", "false").lower() in {"1", "true", "yes"},
-                run_tests=False, test_command=None, restricted_env=True,
-                html=str(result_dir / "impact.html"), report=str(result_dir / "impact-report.md"),
-            )
-            _set_job(job_id, message="Following possible impact paths")
-            report = main.produce_review(repo, diff, args, graph_obj=graph_obj)
-            if not report:
-                raise ValueError("No changed Python function was found in this PR.")
-            metadata = {"url": pr["url"], "repository": f"{pr['owner']}/{pr['repo']}",
-                        "number": pr["number"], "head_sha": pr["head_sha"],
-                        "graph": graph_name, "tests_run": False}
-            (result_dir / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
-        _set_job(job_id, state="complete", message="Report ready", finished_at=time.time(),
-                 result_dir=str(result_dir), result_url=f"/results/{job_id}")
-    except Exception as exc:
-        _set_job(job_id, state="failed", message=str(exc), finished_at=time.time(),
-                 result_dir=str(result_dir))
+            changed = changed_functions(funcs, parse_diff(diff))
+            lap("parse")
+    except TimeoutError as exc:
+        raise AnalysisError(504, str(exc)) from exc
+    except RuntimeError as exc:
+        raise AnalysisError(502, str(exc)) from exc
+
+    job_graph = None
+    try:
+        if not funcs:
+            raise AnalysisError(422, "This PR does not contain a supported Python call graph.")
+        if not changed:
+            raise AnalysisError(422, "No changed Python function was found in this PR.")
+        _check_deadline(deadline, "parsing")
+
+        try:
+            db = graph.client()
+        except ConnectionError as exc:
+            raise AnalysisError(503, "The graph database is unavailable right now.") from exc
+        _, sample = _sample_for(pr)
+        g = _sample_graph(db, sample, len(funcs)) if sample else None
+        graph_source = "sample" if g is not None else "temporary"
+        if g is None:
+            job_graph = db.select_graph(graph.job_graph_name())
+            graph.load(job_graph, funcs, edges)
+            g = job_graph
+        lap("graph_load")
+        _check_deadline(deadline, "loading the graph")
+        all_changed = len(changed)
+        changed = changed[:MAX_CHANGED_FUNCTIONS]
+        impacts = {}
+        for f in changed:  # one query per function, each inside the deadline
+            _check_deadline(deadline, "following caller paths")
+            impacts.update(review.compute_impacts([f], HOPS, g))
+        lap("queries")
+        result = result_json(pr, funcs, edges, changed, impacts, timings, graph_source)
+        result["stats"]["changed_functions_total"] = all_changed
+        result["stats"]["changed_truncated"] = all_changed > len(changed)
+        result["stats"]["elapsed_seconds"] = round(time.monotonic() - started, 2)
+        return result
     finally:
-        if graph_obj is not None:
+        if job_graph is not None:
             try:
-                graph_obj.delete()
+                job_graph.delete()
             except Exception:
                 pass
 
 
-@app.get("/", response_class=HTMLResponse)
+@app.get("/")
 def index():
-    return HTMLResponse(INDEX_HTML)
+    return {"service": "IMPACT public PR analyzer", "health": "/health",
+            "samples": "/api/samples", "analyze": "POST /api/analyze {\"url\": ...}"}
+
+
+@app.get("/health")
+def health():
+    try:
+        ok = graph.ping()
+    except Exception:
+        ok = False
+    git_available = shutil.which("git") is not None
+    git_bundled = _BUNDLED_GIT is not None
+    if not ok or not git_available:
+        return JSONResponse({"status": "error",
+                             "falkordb": "ok" if ok else "unreachable",
+                             "git": "ok" if git_available else "unavailable",
+                             "git_bundle": "present" if git_bundled else "missing"}, status_code=503)
+    return {"status": "ok", "falkordb": "ok", "git": "ok", "git_bundle": "present"}
+
+
+@app.get("/api/samples")
+def samples():
+    return [{"id": key, "label": s["label"], "url": s["url"], "head_sha": s["head_sha"]}
+            for key, s in SAMPLES.items()]
 
 
 @app.post("/api/analyze")
 def create_analysis(request: AnalyzeRequest, http_request: Request):
-    _expire_results()
     try:
         github_pr.parse_pr_url(request.url)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    client = http_request.client.host if http_request.client else "unknown"
-    now = time.time()
-    with _jobs_lock:
-        if now - _last_submissions.get(client, 0) < RATE_LIMIT_SECONDS:
-            raise HTTPException(status_code=429, detail="Please wait before starting another analysis.")
-        _last_submissions[client] = now
-    with _jobs_lock:
-        active = sum(job["state"] in {"queued", "analyzing"} for job in _jobs.values())
-        if active >= MAX_ACTIVE_JOBS:
-            raise HTTPException(status_code=429, detail="Hosted analysis capacity is currently full.")
-        job_id = uuid.uuid4().hex
-        _jobs[job_id] = {"state": "queued", "message": "Waiting for an analysis worker"}
-    _executor.submit(_analyze, job_id, request.url)
-    return {"id": job_id, "status_url": f"/api/analyze/{job_id}"}
-
-
-@app.get("/api/analyze/{job_id}")
-def analysis_status(job_id: str):
-    _expire_results()
-    with _jobs_lock:
-        job = _jobs.get(job_id)
-        if not job:
-            raise HTTPException(status_code=404, detail="Analysis not found or expired.")
-        return {key: value for key, value in job.items() if key != "result_dir"}
-
-
-@app.get("/results/{job_id}", response_class=HTMLResponse)
-def result_page(job_id: str):
-    with _jobs_lock:
-        job = _jobs.get(job_id)
-    if not job or job.get("state") != "complete":
-        raise HTTPException(status_code=404, detail="Report not found or still processing.")
-    report = Path(job["result_dir"]) / "impact.html"
-    if not report.is_file():
-        raise HTTPException(status_code=404, detail="Report expired.")
-    html = report.read_text(encoding="utf-8")
-    download = (f'<p style="padding:12px 24px;font-family:ui-monospace,monospace">'
-                f'<a href="/results/{job_id}/download">Download Markdown report</a></p>')
-    return HTMLResponse(html.replace("</header>", download + "</header>", 1))
-
-
-@app.get("/results/{job_id}/download", response_class=PlainTextResponse)
-def download_report(job_id: str):
-    with _jobs_lock:
-        job = _jobs.get(job_id)
-    if not job or job.get("state") != "complete":
-        raise HTTPException(status_code=404, detail="Report not found or still processing.")
-    report = Path(job["result_dir"]) / "impact-report.md"
-    if not report.is_file():
-        raise HTTPException(status_code=404, detail="Report expired.")
-    return PlainTextResponse(report.read_text(encoding="utf-8"),
-                             headers={"Content-Disposition": f"attachment; filename=impact-{job_id}.md"})
-
-
-INDEX_HTML = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>IMPACT / public PR analysis</title><style>
-:root{color-scheme:dark;--bg:#101314;--panel:#191e1f;--line:#364041;--ink:#f3f1e9;--muted:#a5adab;--accent:#ff5b68;--mint:#66d6b3}*{box-sizing:border-box}body{margin:0;background:linear-gradient(135deg,#101314,#182022);color:var(--ink);font:16px/1.5 Georgia,serif}main{width:min(920px,calc(100% - 32px));margin:auto;padding:10vh 0}h1{font:800 clamp(42px,8vw,84px)/.94 ui-sans-serif,system-ui;margin:14px 0;letter-spacing:-.04em}p{color:var(--muted)}.eyebrow{color:var(--accent);font:700 12px ui-monospace,monospace;letter-spacing:.18em;text-transform:uppercase}.form{display:flex;gap:10px;margin-top:34px}.form input{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);padding:17px;color:var(--ink);font:16px ui-monospace,monospace}.form button{background:var(--accent);border:0;padding:0 22px;color:#180d0e;font-weight:800;cursor:pointer}.status{margin-top:22px;min-height:28px;color:var(--mint);font-family:ui-monospace,monospace}.limits{border-top:1px solid var(--line);margin-top:64px;padding-top:18px;font-size:14px}@media(max-width:600px){main{padding:48px 0}.form{display:block}.form button{width:100%;height:54px;margin-top:10px}}
-</style></head><body><main><div class="eyebrow">Graph intelligence / public analyzer</div><h1>What does this PR affect?</h1><p>Paste a public GitHub pull-request URL. IMPACT checks the exact head commit, maps Python call paths in FalkorDB, and returns a review you can share.</p><form class="form" id="form"><input id="url" type="url" required placeholder="https://github.com/owner/repo/pull/123"><button>Analyze PR</button></form><div class="status" id="status" role="status"></div><div class="limits">Public GitHub PRs only. Hosted analysis parses code but never runs repository code or tests. Results expire after a short period.</div></main><script>
-const form=document.querySelector('#form'),status=document.querySelector('#status');form.addEventListener('submit',async e=>{e.preventDefault();status.textContent='Queueing analysis...';try{const r=await fetch('/api/analyze',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({url:document.querySelector('#url').value})});const data=await r.json();if(!r.ok)throw Error(data.detail||'Unable to queue analysis');while(true){await new Promise(resolve=>setTimeout(resolve,1200));const s=await fetch(data.status_url).then(x=>x.json());status.textContent=s.message||s.state;if(s.state==='complete'){location.href=s.result_url;break}if(s.state==='failed')throw Error(s.message)}}catch(err){status.textContent='Error: '+err.message}});
-</script></body></html>"""
+    _check_rate(client_ip(http_request))
+    if not _busy.acquire(blocking=False):
+        raise HTTPException(status_code=429, headers={"Retry-After": "15"},
+                            detail="The analyzer is busy with another PR. Try again shortly.")
+    try:
+        result = analyze(request.url)
+    except AnalysisError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except Exception as exc:  # never leak internals such as hostnames or credentials
+        raise HTTPException(status_code=500, detail="Analysis failed unexpectedly.") from exc
+    finally:
+        _busy.release()
+    try:
+        graph.cleanup_job_graphs(CLEANUP_AFTER_HOURS)
+    except Exception:
+        pass
+    return result

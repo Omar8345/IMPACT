@@ -224,9 +224,13 @@ def parse_repo(root: str | Path) -> tuple[list[Func], list[tuple[str, str]]]:
         raise ValueError(f"Repository directory does not exist: {root}")
     funcs: list[Func] = []
     parsed = []
+    real_root = root.resolve()
     for path in sorted(root.rglob("*.py")):
         rel = path.relative_to(root).as_posix()
         if SKIP_DIRS & set(Path(rel).parts):
+            continue
+        # Never follow links: a checkout must not make us read files outside it.
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(real_root):
             continue
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)

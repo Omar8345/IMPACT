@@ -35,7 +35,7 @@ class GitHubPRTests(unittest.TestCase):
               "base_ref": "main", "base_sha": base, "head_sha": head}
         calls = []
 
-        def fake_git(args, cwd=None, timeout=180):
+        def fake_git(args, cwd=None, timeout=180, deadline=None):
             calls.append(args)
             if "clone" in args:
                 from pathlib import Path

@@ -170,7 +170,7 @@ OpenRouter key and the `--llm` command under “Optional AI graph-tool use.”
 
 ## Hosted public analyzer
 
-Hosted analyzer: [impact-analyzer-cy2a.onrender.com](https://impact-analyzer-cy2a.onrender.com).
+Hosted analyzer: [getimpact.tech](https://getimpact.tech).
 It accepts only public GitHub PR URLs, creates an isolated graph per job, and
 expires results. It parses Python without running repository code or tests;
 selected-test execution remains local-only.

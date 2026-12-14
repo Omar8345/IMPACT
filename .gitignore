@@ -1,4 +1,6 @@
 .venv/
+/.vercel
+/vendor/git/
 .DS_Store
 __pycache__/
 .pytest_cache/
@@ -18,3 +20,5 @@ demo_checkout/ai-review.md
 /IMPACT-source.zip
 /IMPACT-social-posts.md
 docs/demo_script.md
+.vercel
+.env*

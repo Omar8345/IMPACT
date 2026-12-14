@@ -1,0 +1,130 @@
+{
+  "source": "live",
+  "pr": {
+    "url": "https://github.com/psf/requests/pull/6644",
+    "owner": "psf",
+    "repo": "requests",
+    "number": 6644,
+    "base_sha": "382fc2c0c6c0ef0874bc65bc1175f97c073e5086",
+    "head_sha": "60389df6d69ce833164696dcf36cbb43336d3426"
+  },
+  "stats": {
+    "functions": 645,
+    "call_edges": 396,
+    "changed_functions": 2,
+    "affected_functions": 2,
+    "selected_tests": 1,
+    "max_hops": 4,
+    "graph_source": "sample",
+    "timings": {
+      "github_api": 0.19,
+      "checkout": 1.07,
+      "parse": 0.17,
+      "graph_load": 1.79,
+      "queries": 0.45
+    },
+    "changed_functions_total": 2,
+    "changed_truncated": false,
+    "elapsed_seconds": 3.67
+  },
+  "changed": [
+    {
+      "id": "src/requests/adapters.py::HTTPAdapter.request_url",
+      "file": "src/requests/adapters.py",
+      "qualname": "HTTPAdapter.request_url",
+      "start": 369,
+      "end": 399,
+      "is_test": false,
+      "affected_count": 2,
+      "test_count": 1,
+      "affected": [
+        {
+          "id": "src/requests/adapters.py::HTTPAdapter.send",
+          "is_test": false,
+          "hops": 1,
+          "path": [
+            "src/requests/adapters.py::HTTPAdapter.send",
+            "src/requests/adapters.py::HTTPAdapter.request_url"
+          ]
+        },
+        {
+          "id": "tests/test_adapters.py::test_request_url_trims_leading_path_separators",
+          "is_test": true,
+          "hops": 1,
+          "path": [
+            "tests/test_adapters.py::test_request_url_trims_leading_path_separators",
+            "src/requests/adapters.py::HTTPAdapter.request_url"
+          ]
+        }
+      ],
+      "truncated": false
+    },
+    {
+      "id": "tests/test_adapters.py::test_request_url_trims_leading_path_separators",
+      "file": "tests/test_adapters.py",
+      "qualname": "test_request_url_trims_leading_path_separators",
+      "start": 4,
+      "end": 8,
+      "is_test": true,
+      "affected_count": 0,
+      "test_count": 0,
+      "affected": [],
+      "truncated": false
+    }
+  ],
+  "selected_tests": [
+    "tests/test_adapters.py::test_request_url_trims_leading_path_separators"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "src/requests/adapters.py::HTTPAdapter.request_url",
+        "file": "adapters.py",
+        "name": "HTTPAdapter.request_url",
+        "kind": "change",
+        "changed": true,
+        "depth": 0,
+        "path": [
+          "src/requests/adapters.py::HTTPAdapter.request_url"
+        ]
+      },
+      {
+        "id": "tests/test_adapters.py::test_request_url_trims_leading_path_separators",
+        "file": "test_adapters.py",
+        "name": "test_request_url_trims_leading_path_separators",
+        "kind": "test",
+        "changed": true,
+        "depth": 1,
+        "path": [
+          "src/requests/adapters.py::HTTPAdapter.request_url",
+          "tests/test_adapters.py::test_request_url_trims_leading_path_separators"
+        ]
+      },
+      {
+        "id": "src/requests/adapters.py::HTTPAdapter.send",
+        "file": "adapters.py",
+        "name": "HTTPAdapter.send",
+        "kind": "function",
+        "changed": false,
+        "depth": 1,
+        "path": [
+          "src/requests/adapters.py::HTTPAdapter.request_url",
+          "src/requests/adapters.py::HTTPAdapter.send"
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "from": "src/requests/adapters.py::HTTPAdapter.request_url",
+        "to": "src/requests/adapters.py::HTTPAdapter.send"
+      },
+      {
+        "from": "src/requests/adapters.py::HTTPAdapter.request_url",
+        "to": "tests/test_adapters.py::test_request_url_trims_leading_path_separators"
+      }
+    ]
+  },
+  "report_markdown": "## PR impact report\n\n### `src/requests/adapters.py::HTTPAdapter.request_url` (lines 369-399)\n- Potentially reaches **2** callers (2 direct), including **1** tests\n- Longest chain (1 hops): `adapters:HTTPAdapter.send` \u2192 `adapters:HTTPAdapter.request_url`\n- Relevant tests: `tests/test_adapters.py::test_request_url_trims_leading_path_separators`\n\n### `tests/test_adapters.py::test_request_url_trims_leading_path_separators` (lines 4-8)\nThis test changed directly; use `--run-tests` to verify it.\n",
+  "tests_executed": false,
+  "saved_at": "2026-12-14T04:54:25.643946+00:00"
+}

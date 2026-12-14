@@ -34,8 +34,9 @@ def short(fid):
     return f"{Path(file).stem}:{qual}"
 
 
-def compute_impacts(changed, hops=4):
-    g = tools.get_graph()
+def compute_impacts(changed, hops=4, g=None):
+    """Callers of each changed function. Pass `g` to avoid the process-wide graph."""
+    g = g if g is not None else tools.get_graph()
     return {f.id: graph.impact(g, f.id, hops) for f in changed}
 
 
@@ -525,8 +526,8 @@ def followup_section(followup):
 HTML = Path(__file__).with_name("impact_template.html").read_text(encoding="utf-8")
 
 
-def write_html(changed, impacts, path, test_run=None, decision=None,
-               company_context=None, comparison=None):
+def graph_data(changed, impacts, test_run=None):
+    """Nodes and edges for the changed functions and every caller path found."""
     nodes, edges = {}, set()
     for f in changed:
         nodes[f.id] = {"id": f.id, "file": Path(f.file).name, "name": f.qualname,
@@ -556,8 +557,14 @@ def write_html(changed, impacts, path, test_run=None, decision=None,
         for node in nodes.values():
             if node["kind"] == "test":
                 node["status"] = test_run["statuses"].get(tools.pytest_id(node["id"]), "unknown")
-    data = {"nodes": list(nodes.values()),
-            "edges": [{"from": x, "to": y} for x, y in sorted(edges)],
+    return {"nodes": list(nodes.values()),
+            "edges": [{"from": x, "to": y} for x, y in sorted(edges)]}
+
+
+def write_html(changed, impacts, path, test_run=None, decision=None,
+               company_context=None, comparison=None):
+    data = graph_data(changed, impacts, test_run)
+    data.update({
             "comparison": comparison,
             "ai": ({"focus": decision["focus_function"],
                     "priority_test": decision["priority_test"],
@@ -566,7 +573,7 @@ def write_html(changed, impacts, path, test_run=None, decision=None,
             "company": [{"function": c["function"], "owners": c["owners"],
                          "sources": [{key: s[key] for key in ("id", "kind", "title", "path")}
                                      for s in c["sources"]]}
-                        for c in (company_context or []) if c["owners"] or c["sources"]]}
+                        for c in (company_context or []) if c["owners"] or c["sources"]]})
     payload = (json.dumps(data).replace("<", "\\u003c").replace(">", "\\u003e")
                .replace("&", "\\u0026"))
     Path(path).write_text(HTML.replace("__DATA__", payload), encoding="utf-8")

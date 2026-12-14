@@ -1,0 +1,5 @@
+# Runtime dependencies for the hosted API, pinned to the versions
+# the test suite was run with. Development and the CLI use requirements.txt.
+falkordb==1.8.2
+fastapi==0.166.0
+uvicorn==0.56.0

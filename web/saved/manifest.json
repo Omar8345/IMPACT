@@ -1,0 +1,12 @@
+{
+  "samples": [
+    {
+      "url": "https://github.com/httpie/cli/pull/1327",
+      "file": "httpie-1327.json"
+    },
+    {
+      "url": "https://github.com/psf/requests/pull/6644",
+      "file": "requests-6644.json"
+    }
+  ]
+}

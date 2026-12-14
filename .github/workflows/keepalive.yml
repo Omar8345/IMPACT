@@ -1,0 +1,29 @@
+name: Keep hosted API and FalkorDB awake
+
+# The FalkorDB free tier stops an instance after a day without use. Hitting
+# /health runs RETURN 1 against it. A failed run means the API or the database
+# is down, and GitHub emails the repository owner.
+on:
+  schedule:
+    - cron: "17 */2 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: ${{ vars.IMPACT_API_URL != '' }}
+    steps:
+      - name: GET /health
+        env:
+          API: ${{ vars.IMPACT_API_URL }}
+        run: |
+          for attempt in 1 2 3; do
+            if curl --fail --silent --show-error --max-time 60 "$API/health"; then
+              echo; exit 0
+            fi
+            sleep 20
+          done
+          exit 1

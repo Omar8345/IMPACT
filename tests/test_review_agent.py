@@ -61,7 +61,8 @@ class ReviewAgentTests(unittest.TestCase):
         output = (f"{target}[local] PASSED [ 50%]\n"
                   f"{target}[remote] SKIPPED [100%]\n")
         result = SimpleNamespace(stdout=output, stderr="", returncode=0)
-        with patch.object(review.subprocess, "run", return_value=result):
+        with patch.object(review.importlib.util, "find_spec", return_value=True), \
+             patch.object(review.subprocess, "run", return_value=result):
             tested = review.run_selected_tests(repo, {}, direct_tests=[
                 "tests/test_checkout.py::CheckoutTests.test_checkout_normal_coupon"])
         self.assertEqual(tested["statuses"][target], "partial")
