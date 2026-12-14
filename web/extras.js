@@ -41,6 +41,98 @@
   const log = $(".chat-log"), input = $("#chat-in"), form = $(".chat-form"), chips = $(".chat-chips"), send = $(".chat-send");
   const history = [];
   const say = (who, text) => { const m = document.createElement("div"); m.className = "msg " + who; m.textContent = text; log.append(m); log.scrollTop = log.scrollHeight; return m; };
+  const fileTargets = () => {
+    const data = context(), prData = data?.pr;
+    if (!prData || !/^[A-Za-z0-9_.-]+$/.test(prData.owner || "") ||
+        !/^[A-Za-z0-9_.-]+$/.test(prData.repo || "") ||
+        !/^[0-9a-f]{40}$/i.test(prData.head_sha || "")) return new Map();
+    const paths = new Set();
+    const addPath = (value) => {
+      if (typeof value !== "string") return;
+      const path = value.split("::", 1)[0];
+      if (path && !path.startsWith("/") && !path.split("/").includes("..") &&
+          !/[\\?#]/.test(path)) paths.add(path);
+    };
+    (Array.isArray(data.changed) ? data.changed : []).forEach((item) => {
+      addPath(item.file);
+      (Array.isArray(item.affected) ? item.affected : []).forEach((affected) => {
+        (Array.isArray(affected.path) ? affected.path : []).forEach(addPath);
+      });
+    });
+    (Array.isArray(data.selected_tests) ? data.selected_tests : []).forEach(addPath);
+    const targets = new Map();
+    for (const path of paths) {
+      const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+      targets.set(path, `https://github.com/${encodeURIComponent(prData.owner)}/${encodeURIComponent(prData.repo)}/blob/${prData.head_sha}/${encodedPath}`);
+    }
+    return targets;
+  };
+  const appendInline = (parent, text) => {
+    const token = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*)/g;
+    const files = fileTargets();
+    let start = 0, match;
+    while ((match = token.exec(text))) {
+      parent.append(document.createTextNode(text.slice(start, match.index)));
+      const raw = match[0], content = raw.slice(raw.startsWith("`") ? 1 : 2, raw.startsWith("`") ? -1 : -2);
+      if (raw.startsWith("`")) {
+        const pathLine = /^(.+?)(?::L?(\d+))?$/.exec(content), target = pathLine && files.get(pathLine[1]);
+        const code = document.createElement("code");
+        code.textContent = content;
+        if (target) {
+          const link = document.createElement("a");
+          link.href = `${target}${pathLine[2] ? `#L${pathLine[2]}` : ""}`;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.append(code);
+          parent.append(link);
+        } else parent.append(code);
+      } else {
+        const element = document.createElement(raw.startsWith("*") && !raw.startsWith("**") ? "em" : "strong");
+        element.textContent = content;
+        parent.append(element);
+      }
+      start = token.lastIndex;
+    }
+    parent.append(document.createTextNode(text.slice(start)));
+  };
+  const renderMarkdown = (element, text) => {
+    element.replaceChildren();
+    let list = null, paragraph = null;
+    const flushParagraph = () => { paragraph = null; };
+    for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
+      const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+      const bullet = /^\s*[-*]\s+(.+)$/.exec(line);
+      const numbered = /^\s*\d+[.)]\s+(.+)$/.exec(line);
+      if (!line.trim() || heading || bullet || numbered) flushParagraph();
+      if (!line.trim()) { list = null; continue; }
+      if (heading) {
+        list = null;
+        const title = document.createElement("h4");
+        appendInline(title, heading[2]);
+        element.append(title);
+        continue;
+      }
+      if (bullet || numbered) {
+        const kind = bullet ? "ul" : "ol";
+        if (!list || list.tagName.toLowerCase() !== kind) {
+          list = document.createElement(kind);
+          element.append(list);
+        }
+        const item = document.createElement("li");
+        appendInline(item, (bullet || numbered)[1]);
+        list.append(item);
+        continue;
+      }
+      list = null;
+      if (!paragraph) {
+        paragraph = document.createElement("p");
+        element.append(paragraph);
+      } else {
+        paragraph.append(document.createElement("br"));
+      }
+      appendInline(paragraph, line);
+    }
+  };
   let busy = false;
   const syncSend = () => { send.disabled = busy || !input.value.trim(); };
   const toggle = (open) => {
@@ -71,7 +163,8 @@
         throw new Error([404, 405, 501, 503].includes(r.status) ?
           "Chat isn't enabled on this deployment yet." : detail || "Something went wrong. Try again.");
       }
-      wait.textContent = d.reply || "I couldn't produce an answer."; wait.classList.remove("wait"); history.push({ role: "assistant", content: wait.textContent });
+      const reply = typeof d.reply === "string" && d.reply.trim() ? d.reply.trim() : "I couldn't produce an answer.";
+      renderMarkdown(wait, reply); wait.classList.remove("wait"); history.push({ role: "assistant", content: reply });
     } catch (e) {
       wait.textContent = e.name === "AbortError" ? "That took too long. Try a shorter question." : e.message; wait.classList.remove("wait"); wait.classList.add("err"); history.pop();
     } finally { clearTimeout(timer); busy = false; log.removeAttribute("aria-busy"); syncSend(); log.scrollTop = log.scrollHeight; input.focus(); }
