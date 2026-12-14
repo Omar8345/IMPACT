@@ -104,6 +104,17 @@ class HostedAnalyzerTests(unittest.TestCase):
         self.assertIn("tests/test_app.py::test_changed", messages[1]["content"])
         self.assertEqual(messages[-1], {"role": "user", "content": "Which change is riskiest?"})
 
+    def test_chat_accepts_long_assistant_history_for_followup_questions(self):
+        request = chat_request()
+        request.messages.insert(0, hosted_app.ChatMessage(role="assistant", content="x" * 2000))
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-key"}), \
+             patch.object(hosted_app.review, "_openrouter_chat",
+                          return_value={"content": "Run the selected test first."}) as chat:
+            result = hosted_app.create_chat(request, fake_request())
+
+        self.assertEqual(result, {"reply": "Run the selected test first."})
+        self.assertEqual(len(chat.call_args.args[0][-2]["content"]), 2000)
+
     def test_chat_requires_a_configured_openrouter_key(self):
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}), \
              patch.object(hosted_app.review, "_openrouter_chat") as chat:
